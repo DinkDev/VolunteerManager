@@ -1,0 +1,218 @@
+@page "/event-series"
+@using Microsoft.EntityFrameworkCore
+@inject IDbContextFactory<AppDbContext> DbFactory
+
+<PageTitle>Event Series — VolunteerHub</PageTitle>
+
+<div class="page-header">
+    <div>
+        <h1 class="page-title">Event Series</h1>
+        <p class="page-subtitle">Group related events into a series.</p>
+    </div>
+    <button class="btn btn-primary" @onclick="OpenAdd">
+        <i class="fa-solid fa-plus"></i> New Series
+    </button>
+</div>
+
+@if (successMsg != null)
+{
+    <div class="alert alert-success"><i class="fa-solid fa-circle-check"></i> @successMsg</div>
+}
+
+<div class="table-card">
+    @if (!series.Any())
+    {
+        <div class="empty-state">
+            <i class="fa-solid fa-layer-group"></i>
+            <p>No event series yet. Create one to group related events.</p>
+        </div>
+    }
+    else
+    {
+        <table class="data-table">
+            <thead>
+                <tr>
+                    <th>Name</th>
+                    <th>Organizer</th>
+                    <th>Location</th>
+                    <th>Events</th>
+                    <th>Status</th>
+                    <th></th>
+                </tr>
+            </thead>
+            <tbody>
+                @foreach (var s in series)
+                {
+                    <tr>
+                        <td>
+                            <div class="avatar-name">@s.Name</div>
+                            @if (!string.IsNullOrEmpty(s.Description))
+                            {
+                                <div class="avatar-sub" style="max-width:300px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">
+                                    @(s.Description.Length > 70 ? s.Description[..70] + "…" : s.Description)
+                                </div>
+                            }
+                        </td>
+                        <td>@(s.Organizer ?? "—")</td>
+                        <td>@(s.Location ?? "—")</td>
+                        <td><span class="badge badge-blue">@s.Events.Count</span></td>
+                        <td>
+                            <span class="badge @(s.IsActive ? "badge-green" : "badge-gray")">
+                                @(s.IsActive ? "Active" : "Inactive")
+                            </span>
+                        </td>
+                        <td>
+                            <div class="td-actions">
+                                <a href="/events?seriesId=@s.Id" class="btn btn-ghost btn-sm" title="View Events">
+                                    <i class="fa-solid fa-calendar-days"></i>
+                                </a>
+                                <button class="btn btn-ghost btn-sm" @onclick="() => OpenEdit(s)">
+                                    <i class="fa-solid fa-pen"></i>
+                                </button>
+                                <button class="btn btn-ghost btn-sm" @onclick="() => ConfirmDelete(s)">
+                                    <i class="fa-solid fa-trash" style="color:var(--clr-danger)"></i>
+                                </button>
+                            </div>
+                        </td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    }
+</div>
+
+@if (showForm)
+{
+    <div class="modal-backdrop" @onclick="CloseForm">
+        <div class="modal" @onclick:stopPropagation>
+            <div class="modal-header">
+                <h2 class="modal-title">@(editing?.Id > 0 ? "Edit Series" : "New Event Series")</h2>
+                <button class="btn btn-ghost" @onclick="CloseForm"><i class="fa-solid fa-xmark"></i></button>
+            </div>
+            <EditForm Model="editing" OnValidSubmit="Save">
+                <DataAnnotationsValidator />
+                <div class="form-grid">
+                    <div class="form-group span-full">
+                        <label>Series Name</label>
+                        <InputText @bind-Value="editing!.Name" />
+                        <ValidationMessage For="@(() => editing.Name)" class="validation-message" />
+                    </div>
+                    <div class="form-group">
+                        <label>Organizer</label>
+                        <InputText @bind-Value="editing!.Organizer" />
+                    </div>
+                    <div class="form-group">
+                        <label>Location</label>
+                        <InputText @bind-Value="editing!.Location" />
+                    </div>
+                    <div class="form-group span-full">
+                        <label>Description</label>
+                        <InputTextArea @bind-Value="editing!.Description" />
+                    </div>
+                    <div class="form-group">
+                        <div class="form-check">
+                            <InputCheckbox @bind-Value="editing!.IsActive" id="isActive" />
+                            <label for="isActive" style="text-transform:none; font-size:.875rem; font-weight:500;">Active</label>
+                        </div>
+                    </div>
+                </div>
+                @if (formError != null)
+                {
+                    <div class="alert alert-danger" style="margin-top:.75rem">@formError</div>
+                }
+                <div class="form-actions">
+                    <button type="submit" class="btn btn-primary">
+                        <i class="fa-solid fa-floppy-disk"></i> Save
+                    </button>
+                    <button type="button" class="btn btn-secondary" @onclick="CloseForm">Cancel</button>
+                </div>
+            </EditForm>
+        </div>
+    </div>
+}
+
+@if (deleteTarget != null)
+{
+    <div class="modal-backdrop" @onclick="() => deleteTarget = null">
+        <div class="modal" style="max-width:420px" @onclick:stopPropagation>
+            <div class="modal-header">
+                <h2 class="modal-title">Delete Series?</h2>
+            </div>
+            <p>Delete <strong>@deleteTarget.Name</strong>? Events in this series will remain but will be unlinked from the series.</p>
+            <div class="form-actions" style="margin-top:1rem">
+                <button class="btn btn-danger" @onclick="DeleteConfirmed"><i class="fa-solid fa-trash"></i> Delete</button>
+                <button class="btn btn-secondary" @onclick="() => deleteTarget = null">Cancel</button>
+            </div>
+        </div>
+    </div>
+}
+
+@code {
+    List<EventSeries> series = new();
+    bool showForm;
+    EventSeries? editing;
+    EventSeries? deleteTarget;
+    string? successMsg;
+    string? formError;
+
+    protected override async Task OnInitializedAsync() => await Load();
+
+    async Task Load()
+    {
+        await using var db = await DbFactory.CreateDbContextAsync();
+        series = await db.EventSeries
+            .Include(s => s.Events)
+            .OrderBy(s => s.Name)
+            .ToListAsync();
+    }
+
+    void OpenAdd() { editing = new EventSeries { IsActive = true }; formError = null; showForm = true; }
+    void OpenEdit(EventSeries s)
+    {
+        editing = new EventSeries
+        {
+            Id = s.Id, Name = s.Name, Description = s.Description,
+            Location = s.Location, Organizer = s.Organizer, IsActive = s.IsActive
+        };
+        formError = null; showForm = true;
+    }
+    void CloseForm() { showForm = false; editing = null; }
+
+    async Task Save()
+    {
+        formError = null;
+        await using var db = await DbFactory.CreateDbContextAsync();
+        try
+        {
+            if (editing!.Id == 0)
+            {
+                editing.CreatedAt = DateTime.UtcNow;
+                db.EventSeries.Add(editing);
+            }
+            else
+            {
+                var ex = await db.EventSeries.FindAsync(editing.Id);
+                if (ex == null) return;
+                ex.Name = editing.Name; ex.Description = editing.Description;
+                ex.Location = editing.Location; ex.Organizer = editing.Organizer;
+                ex.IsActive = editing.IsActive;
+            }
+            await db.SaveChangesAsync();
+        }
+        catch (Exception e) { formError = e.InnerException?.Message ?? e.Message; return; }
+        successMsg = "Series saved."; CloseForm(); await Load(); _ = ClearSuccess();
+    }
+
+    void ConfirmDelete(EventSeries s) => deleteTarget = s;
+
+    async Task DeleteConfirmed()
+    {
+        if (deleteTarget == null) return;
+        await using var db = await DbFactory.CreateDbContextAsync();
+        var ex = await db.EventSeries.FindAsync(deleteTarget.Id);
+        if (ex != null) { db.EventSeries.Remove(ex); await db.SaveChangesAsync(); }
+        deleteTarget = null; successMsg = "Series deleted."; await Load(); _ = ClearSuccess();
+    }
+
+    async Task ClearSuccess() { await Task.Delay(3500); successMsg = null; StateHasChanged(); }
+}

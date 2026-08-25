@@ -1,0 +1,342 @@
+@page "/events"
+@using Microsoft.EntityFrameworkCore
+@inject IDbContextFactory<AppDbContext> DbFactory
+@inject NavigationManager Nav
+
+<PageTitle>Events — VolunteerHub</PageTitle>
+
+<div class="page-header">
+    <div>
+        <h1 class="page-title">Events</h1>
+        <p class="page-subtitle">
+            @if (filterSeries != null)
+            {
+                <span>Showing events in: <strong>@filterSeries.Name</strong> &nbsp;
+                    <a href="/events" style="color:var(--clr-accent); font-size:.8rem;">(clear filter)</a>
+                </span>
+            }
+            else
+            {
+                <span>All events — standalone and series.</span>
+            }
+        </p>
+    </div>
+    <button class="btn btn-primary" @onclick="OpenAdd">
+        <i class="fa-solid fa-plus"></i> New Event
+    </button>
+</div>
+
+@if (successMsg != null)
+{
+    <div class="alert alert-success"><i class="fa-solid fa-circle-check"></i> @successMsg</div>
+}
+
+<div class="toolbar">
+    <div class="search-wrap">
+        <i class="fa-solid fa-magnifying-glass"></i>
+        <input class="search-input" placeholder="Search events…"
+               @bind="searchTerm" @oninput="DoFilter" />
+    </div>
+    <select style="padding:.6rem .9rem; border:1px solid var(--clr-border); border-radius:var(--radius-sm); font-family:var(--font-sans); font-size:.875rem;"
+            @onchange="OnSeriesFilter">
+        <option value="">All Series</option>
+        <option value="standalone">Standalone</option>
+        @foreach (var s in allSeries)
+        {
+            <option value="@s.Id" selected="@(filterSeriesId == s.Id)">@s.Name</option>
+        }
+    </select>
+</div>
+
+<div class="table-card">
+    @if (!filtered.Any())
+    {
+        <div class="empty-state">
+            <i class="fa-solid fa-calendar-days"></i>
+            <p>No events found.</p>
+        </div>
+    }
+    else
+    {
+        <table class="data-table">
+            <thead>
+                <tr>
+                    <th>Event</th>
+                    <th>Series</th>
+                    <th>Day</th>
+                    <th>Date & Time</th>
+                    <th>Location</th>
+                    <th>Volunteers</th>
+                    <th></th>
+                </tr>
+            </thead>
+            <tbody>
+                @foreach (var e in filtered)
+                {
+                    <tr>
+                        <td>
+                            @if (!string.IsNullOrEmpty(e.EventNumber))
+                            {
+                                <span class="badge badge-gray" style="margin-right:.4rem">#@e.EventNumber</span>
+                            }
+                            <span class="avatar-name">@e.Name</span>
+                        </td>
+                        <td>
+                            @if (e.EventSeries != null)
+                            {
+                                <span class="badge badge-purple">@e.EventSeries.Name</span>
+                            }
+                            else
+                            {
+                                <span class="badge badge-gray">Standalone</span>
+                            }
+                        </td>
+                        <td>@(e.Day ?? "—")</td>
+                        <td>
+                            <div class="avatar-name">@e.FormattedDate</div>
+                            <div class="avatar-sub">@e.FormattedTime</div>
+                        </td>
+                        <td>@(e.Location ?? "—")</td>
+                        <td>
+                            @{
+                                var needed = e.VolunteersNeeded ?? 0;
+                                var filled = e.Assignments.Count;
+                                var cls = needed == 0 ? "badge-gray" : filled >= needed ? "badge-green" : "badge-amber";
+                            }
+                            <span class="badge @cls">@filled / @(needed == 0 ? "?" : needed.ToString())</span>
+                        </td>
+                        <td>
+                            <div class="td-actions">
+                                <a href="/assignments?eventId=@e.Id" class="btn btn-ghost btn-sm" title="Manage Assignments">
+                                    <i class="fa-solid fa-clipboard-list"></i>
+                                </a>
+                                <button class="btn btn-ghost btn-sm" @onclick="() => OpenEdit(e)">
+                                    <i class="fa-solid fa-pen"></i>
+                                </button>
+                                <button class="btn btn-ghost btn-sm" @onclick="() => ConfirmDelete(e)">
+                                    <i class="fa-solid fa-trash" style="color:var(--clr-danger)"></i>
+                                </button>
+                            </div>
+                        </td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    }
+</div>
+
+@if (showForm)
+{
+    <div class="modal-backdrop" @onclick="CloseForm">
+        <div class="modal" @onclick:stopPropagation>
+            <div class="modal-header">
+                <h2 class="modal-title">@(editing?.Id > 0 ? "Edit Event" : "New Event")</h2>
+                <button class="btn btn-ghost" @onclick="CloseForm"><i class="fa-solid fa-xmark"></i></button>
+            </div>
+            <EditForm Model="editing" OnValidSubmit="Save">
+                <DataAnnotationsValidator />
+                <div class="form-grid">
+                    <div class="form-group">
+                        <label>Event Series (optional)</label>
+                        <InputSelect @bind-Value="editing!.EventSeriesId">
+                            <option value="">— Standalone —</option>
+                            @foreach (var s in allSeries)
+                            {
+                                <option value="@s.Id">@s.Name</option>
+                            }
+                        </InputSelect>
+                    </div>
+                    <div class="form-group">
+                        <label>Event Number</label>
+                        <InputText @bind-Value="editing!.EventNumber" placeholder="e.g. 001" />
+                    </div>
+                    <div class="form-group span-full">
+                        <label>Event Name</label>
+                        <InputText @bind-Value="editing!.Name" />
+                        <ValidationMessage For="@(() => editing.Name)" class="validation-message" />
+                    </div>
+                    <div class="form-group">
+                        <label>Day</label>
+                        <InputText @bind-Value="editing!.Day" placeholder="e.g. Monday, Day 1, Week 2…" />
+                    </div>
+                    <div class="form-group">
+                        <label>Date</label>
+                        <InputDate @bind-Value="editing!.EventDate" />
+                        <ValidationMessage For="@(() => editing.EventDate)" class="validation-message" />
+                    </div>
+                    <div class="form-group">
+                        <label>Start Time</label>
+                        <input type="time" value="@(editing!.StartTime.HasValue ? DateTime.Today.Add(editing.StartTime.Value).ToString("HH:mm") : "")"
+                               @onchange="e => editing.StartTime = ParseTime(e.Value?.ToString())" />
+                    </div>
+                    <div class="form-group">
+                        <label>End Time</label>
+                        <input type="time" value="@(editing!.EndTime.HasValue ? DateTime.Today.Add(editing.EndTime.Value).ToString("HH:mm") : "")"
+                               @onchange="e => editing.EndTime = ParseTime(e.Value?.ToString())" />
+                    </div>
+                    <div class="form-group">
+                        <label>Volunteers Needed</label>
+                        <InputNumber @bind-Value="editing!.VolunteersNeeded" />
+                    </div>
+                    <div class="form-group span-full">
+                        <label>Location</label>
+                        <InputText @bind-Value="editing!.Location" />
+                    </div>
+                    <div class="form-group span-full">
+                        <label>Description</label>
+                        <InputTextArea @bind-Value="editing!.Description" />
+                    </div>
+                </div>
+                @if (formError != null)
+                {
+                    <div class="alert alert-danger" style="margin-top:.75rem">@formError</div>
+                }
+                <div class="form-actions">
+                    <button type="submit" class="btn btn-primary"><i class="fa-solid fa-floppy-disk"></i> Save</button>
+                    <button type="button" class="btn btn-secondary" @onclick="CloseForm">Cancel</button>
+                </div>
+            </EditForm>
+        </div>
+    </div>
+}
+
+@if (deleteTarget != null)
+{
+    <div class="modal-backdrop" @onclick="() => deleteTarget = null">
+        <div class="modal" style="max-width:420px" @onclick:stopPropagation>
+            <div class="modal-header"><h2 class="modal-title">Delete Event?</h2></div>
+            <p>Delete <strong>@deleteTarget.Name</strong>? All volunteer assignments for this event will also be removed.</p>
+            <div class="form-actions" style="margin-top:1rem">
+                <button class="btn btn-danger" @onclick="DeleteConfirmed"><i class="fa-solid fa-trash"></i> Delete</button>
+                <button class="btn btn-secondary" @onclick="() => deleteTarget = null">Cancel</button>
+            </div>
+        </div>
+    </div>
+}
+
+@code {
+    [SupplyParameterFromQuery] public int? SeriesId { get; set; }
+
+    List<Event> allEvents = new();
+    List<Event> filtered = new();
+    List<EventSeries> allSeries = new();
+    EventSeries? filterSeries;
+    int? filterSeriesId;
+    bool filterStandalone;
+    string searchTerm = "";
+    bool showForm;
+    Event? editing;
+    Event? deleteTarget;
+    string? successMsg, formError;
+
+    protected override async Task OnInitializedAsync()
+    {
+        filterSeriesId = SeriesId;
+        await Load();
+    }
+
+    async Task Load()
+    {
+        await using var db = await DbFactory.CreateDbContextAsync();
+        allSeries = await db.EventSeries.OrderBy(s => s.Name).ToListAsync();
+        allEvents = await db.Events
+            .Include(e => e.EventSeries)
+            .Include(e => e.Assignments)
+            .OrderByDescending(e => e.EventDate)
+            .ToListAsync();
+        filterSeries = filterSeriesId.HasValue ? allSeries.FirstOrDefault(s => s.Id == filterSeriesId) : null;
+        DoFilter();
+    }
+
+    void DoFilter()
+    {
+        var term = searchTerm.Trim().ToLower();
+        filtered = allEvents.Where(e =>
+        {
+            if (filterStandalone && e.EventSeriesId != null) return false;
+            if (!filterStandalone && filterSeriesId.HasValue && e.EventSeriesId != filterSeriesId) return false;
+            if (!string.IsNullOrEmpty(term))
+                return e.Name.ToLower().Contains(term) || (e.Location?.ToLower().Contains(term) ?? false);
+            return true;
+        }).ToList();
+    }
+
+    void OnSeriesFilter(ChangeEventArgs e)
+    {
+        var val = e.Value?.ToString() ?? "";
+        filterStandalone = val == "standalone";
+        filterSeriesId = int.TryParse(val, out var id) ? id : null;
+        filterSeries = filterSeriesId.HasValue ? allSeries.FirstOrDefault(s => s.Id == filterSeriesId) : null;
+        DoFilter();
+    }
+
+    void OpenAdd()
+    {
+        editing = new Event { EventDate = DateTime.Today, EventSeriesId = filterSeriesId };
+        formError = null; showForm = true;
+    }
+    void OpenEdit(Event ev)
+    {
+        editing = new Event
+        {
+            Id = ev.Id,
+            EventSeriesId = ev.EventSeriesId,
+            EventNumber = ev.EventNumber,
+            Name = ev.Name,
+            Day = ev.Day,
+            EventDate = ev.EventDate,
+            StartTime = ev.StartTime,
+            EndTime = ev.EndTime,
+            Location = ev.Location,
+            Description = ev.Description,
+            VolunteersNeeded = ev.VolunteersNeeded
+        };
+        formError = null; showForm = true;
+    }
+    void CloseForm() { showForm = false; editing = null; }
+
+    async Task Save()
+    {
+        formError = null;
+        await using var db = await DbFactory.CreateDbContextAsync();
+        try
+        {
+            if (editing!.Id == 0)
+            {
+                editing.CreatedAt = DateTime.UtcNow;
+                db.Events.Add(editing);
+            }
+            else
+            {
+                var ex = await db.Events.FindAsync(editing.Id);
+                if (ex == null) return;
+                ex.EventSeriesId = editing.EventSeriesId; ex.EventNumber = editing.EventNumber;
+                ex.Name = editing.Name; ex.Day = editing.Day; ex.EventDate = editing.EventDate;
+                ex.StartTime = editing.StartTime; ex.EndTime = editing.EndTime;
+                ex.Location = editing.Location; ex.Description = editing.Description;
+                ex.VolunteersNeeded = editing.VolunteersNeeded;
+            }
+            await db.SaveChangesAsync();
+        }
+        catch (Exception e) { formError = e.InnerException?.Message ?? e.Message; return; }
+        successMsg = "Event saved."; CloseForm(); await Load(); _ = ClearSuccess();
+    }
+
+    void ConfirmDelete(Event ev) => deleteTarget = ev;
+    async Task DeleteConfirmed()
+    {
+        if (deleteTarget == null) return;
+        await using var db = await DbFactory.CreateDbContextAsync();
+        var ex = await db.Events.FindAsync(deleteTarget.Id);
+        if (ex != null) { db.Events.Remove(ex); await db.SaveChangesAsync(); }
+        deleteTarget = null; successMsg = "Event deleted."; await Load(); _ = ClearSuccess();
+    }
+
+    TimeSpan? ParseTime(string? val)
+    {
+        if (string.IsNullOrEmpty(val)) return null;
+        return TimeSpan.TryParse(val, out var ts) ? ts : null;
+    }
+
+    async Task ClearSuccess() { await Task.Delay(3500); successMsg = null; StateHasChanged(); }
+}

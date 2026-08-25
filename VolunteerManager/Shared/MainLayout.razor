@@ -1,0 +1,53 @@
+@inherits LayoutComponentBase
+
+<div class="app-shell">
+    <nav class="sidebar">
+        <div class="sidebar-logo">
+            <span class="logo-icon"><i class="fa-solid fa-hands-holding-circle"></i></span>
+            <span class="logo-text">VolunteerHub</span>
+        </div>
+
+        <ul class="nav-links">
+            <li>
+                <NavLink href="" Match="NavLinkMatch.All" class="nav-link">
+                    <i class="fa-solid fa-gauge-high"></i>
+                    <span>Dashboard</span>
+                </NavLink>
+            </li>
+            <li>
+                <NavLink href="volunteers" class="nav-link">
+                    <i class="fa-solid fa-users"></i>
+                    <span>Volunteers</span>
+                </NavLink>
+            </li>
+            <li>
+                <NavLink href="event-series" class="nav-link">
+                    <i class="fa-solid fa-layer-group"></i>
+                    <span>Event Series</span>
+                </NavLink>
+            </li>
+            <li>
+                <NavLink href="events" class="nav-link">
+                    <i class="fa-solid fa-calendar-days"></i>
+                    <span>Events</span>
+                </NavLink>
+            </li>
+            <li>
+                <NavLink href="assignments" class="nav-link">
+                    <i class="fa-solid fa-clipboard-list"></i>
+                    <span>Assignments</span>
+                </NavLink>
+            </li>
+        </ul>
+
+        <div class="sidebar-footer">
+            <span>© @DateTime.Now.Year VolunteerHub</span>
+        </div>
+    </nav>
+
+    <main class="main-content">
+        <div class="page-wrapper">
+            @Body
+        </div>
+    </main>
+</div>

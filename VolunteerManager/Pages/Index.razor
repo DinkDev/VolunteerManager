@@ -1,0 +1,155 @@
+@page "/"
+@using Microsoft.EntityFrameworkCore
+@inject IDbContextFactory<AppDbContext> DbFactory
+
+<PageTitle>Dashboard — VolunteerHub</PageTitle>
+
+<div class="page-header">
+    <div>
+        <h1 class="page-title">Dashboard</h1>
+        <p class="page-subtitle">Welcome back — here's what's happening.</p>
+    </div>
+</div>
+
+@if (loading)
+{
+    <p>Loading…</p>
+}
+else
+{
+    <div class="stats-grid">
+        <div class="stat-card">
+            <div class="stat-icon blue"><i class="fa-solid fa-users"></i></div>
+            <div>
+                <div class="stat-value">@volunteerCount</div>
+                <div class="stat-label">Volunteers</div>
+            </div>
+        </div>
+        <div class="stat-card">
+            <div class="stat-icon green"><i class="fa-solid fa-calendar-days"></i></div>
+            <div>
+                <div class="stat-value">@eventCount</div>
+                <div class="stat-label">Events</div>
+            </div>
+        </div>
+        <div class="stat-card">
+            <div class="stat-icon amber"><i class="fa-solid fa-layer-group"></i></div>
+            <div>
+                <div class="stat-value">@seriesCount</div>
+                <div class="stat-label">Event Series</div>
+            </div>
+        </div>
+        <div class="stat-card">
+            <div class="stat-icon purple"><i class="fa-solid fa-clipboard-list"></i></div>
+            <div>
+                <div class="stat-value">@assignmentCount</div>
+                <div class="stat-label">Assignments</div>
+            </div>
+        </div>
+    </div>
+
+    <div style="display:grid; grid-template-columns: 1fr 1fr; gap:1.5rem; align-items:start;">
+        <div class="card">
+            <div class="card-title">Upcoming Events</div>
+            @if (upcomingEvents.Any())
+            {
+                <div class="upcoming-list">
+                    @foreach (var ev in upcomingEvents)
+                    {
+                        <div class="upcoming-item">
+                            <div class="upcoming-date">
+                                <div class="day">@ev.EventDate.Day</div>
+                                <div class="mon">@ev.EventDate.ToString("MMM")</div>
+                            </div>
+                            <div class="upcoming-info">
+                                <div class="name">@ev.Name</div>
+                                <div class="meta">
+                                    @if (ev.EventSeries != null) { <span>@ev.EventSeries.Name &nbsp;·&nbsp;</span> }
+                                    @ev.FormattedTime
+                                    @if (!string.IsNullOrEmpty(ev.Location)) { <span> &nbsp;·&nbsp; @ev.Location</span> }
+                                </div>
+                            </div>
+                            <span class="badge @(ev.Assignments.Count >= (ev.VolunteersNeeded ?? 1) ? "badge-green" : "badge-amber")">
+                                @ev.Assignments.Count / @(ev.VolunteersNeeded ?? 0)
+                            </span>
+                        </div>
+                    }
+                </div>
+            }
+            else
+            {
+                <div class="empty-state">
+                    <i class="fa-regular fa-calendar"></i>
+                    <p>No upcoming events.</p>
+                </div>
+            }
+        </div>
+
+        <div class="card">
+            <div class="card-title">Recent Volunteers</div>
+            @if (recentVolunteers.Any())
+            {
+                <table class="data-table">
+                    <tbody>
+                        @foreach (var v in recentVolunteers)
+                        {
+                            <tr>
+                                <td>
+                                    <div class="avatar-cell">
+                                        <div class="avatar">@v.FirstName[0]@v.LastName[0]</div>
+                                        <div>
+                                            <div class="avatar-name">@v.FullName</div>
+                                            <div class="avatar-sub">@v.Email</div>
+                                        </div>
+                                    </div>
+                                </td>
+                                <td>
+                                    <span class="badge badge-blue">@v.Assignments.Count events</span>
+                                </td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            }
+            else
+            {
+                <div class="empty-state">
+                    <i class="fa-solid fa-users"></i>
+                    <p>No volunteers yet.</p>
+                </div>
+            }
+        </div>
+    </div>
+}
+
+@code {
+    bool loading = true;
+    int volunteerCount, eventCount, seriesCount, assignmentCount;
+    List<Event> upcomingEvents = new();
+    List<Person> recentVolunteers = new();
+
+    protected override async Task OnInitializedAsync()
+    {
+        await using var db = await DbFactory.CreateDbContextAsync();
+        volunteerCount  = await db.Persons.CountAsync();
+        eventCount      = await db.Events.CountAsync();
+        seriesCount     = await db.EventSeries.CountAsync();
+        assignmentCount = await db.EventAssignments.CountAsync();
+
+        upcomingEvents = await db.Events
+            .Include(e => e.EventSeries)
+            .Include(e => e.Assignments)
+            .Where(e => e.EventDate >= DateTime.Today)
+            .OrderBy(e => e.EventDate)
+            .Take(5)
+            .ToListAsync();
+
+        recentVolunteers = await db.Persons
+            .Include(v => v.Assignments)
+            .OrderByDescending(v => v.CreatedAt)
+            .Take(6)
+            .ToListAsync();
+
+        loading = false;
+    }
+}

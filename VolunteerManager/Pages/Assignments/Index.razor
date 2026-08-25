@@ -1,0 +1,339 @@
+@page "/assignments"
+@using Microsoft.EntityFrameworkCore
+@inject IDbContextFactory<AppDbContext> DbFactory
+@inject NavigationManager Nav
+
+<PageTitle>Assignments — VolunteerHub</PageTitle>
+
+<div class="page-header">
+    <div>
+        <h1 class="page-title">Assignments</h1>
+        <p class="page-subtitle">
+            @if (filterEvent != null)
+            {
+                <span>Volunteers for: <strong>@filterEvent.Name</strong> (@filterEvent.FormattedDate)
+                    &nbsp;<a href="/assignments" style="color:var(--clr-accent); font-size:.8rem;">(clear filter)</a>
+                </span>
+            }
+            else
+            {
+                <span>Manage volunteer-to-event assignments.</span>
+            }
+        </p>
+    </div>
+    <button class="btn btn-primary" @onclick="OpenAdd">
+        <i class="fa-solid fa-plus"></i> New Assignment
+    </button>
+</div>
+
+@if (successMsg != null)
+{
+    <div class="alert alert-success"><i class="fa-solid fa-circle-check"></i> @successMsg</div>
+}
+
+<div class="toolbar">
+    <div class="search-wrap">
+        <i class="fa-solid fa-magnifying-glass"></i>
+        <input class="search-input" placeholder="Search by volunteer or event…"
+               @bind="searchTerm" @oninput="DoFilter" />
+    </div>
+    <select style="padding:.6rem .9rem; border:1px solid var(--clr-border); border-radius:var(--radius-sm); font-family:var(--font-sans); font-size:.875rem;"
+            @onchange="OnEventFilter">
+        <option value="">All Events</option>
+        @foreach (var ev in allEvents)
+        {
+            <option value="@ev.Id" selected="@(filterEventId == ev.Id)">@ev.FormattedDate — @ev.Name</option>
+        }
+    </select>
+    <select style="padding:.6rem .9rem; border:1px solid var(--clr-border); border-radius:var(--radius-sm); font-family:var(--font-sans); font-size:.875rem;"
+            @onchange="OnStatusFilter">
+        <option value="">All Statuses</option>
+        @foreach (var s in Enum.GetValues<AssignmentStatus>())
+        {
+            <option value="@s">@s</option>
+        }
+    </select>
+</div>
+
+<div class="table-card">
+    @if (!filtered.Any())
+    {
+        <div class="empty-state">
+            <i class="fa-solid fa-clipboard-list"></i>
+            <p>No assignments found.</p>
+        </div>
+    }
+    else
+    {
+        <table class="data-table">
+            <thead>
+                <tr>
+                    <th>Volunteer</th>
+                    <th>Event</th>
+                    <th>Date</th>
+                    <th>Role</th>
+                    <th>Status</th>
+                    <th>Notes</th>
+                    <th></th>
+                </tr>
+            </thead>
+            <tbody>
+                @foreach (var a in filtered)
+                {
+                    <tr>
+                        <td>
+                            <div class="avatar-cell">
+                                <div class="avatar">@a.Person.FirstName[0]@a.Person.LastName[0]</div>
+                                <div>
+                                    <div class="avatar-name">@a.Person.FullName</div>
+                                    <div class="avatar-sub">@a.Person.Email</div>
+                                </div>
+                            </div>
+                        </td>
+                        <td>
+                            <div class="avatar-name">@a.Event.Name</div>
+                            @if (a.Event.EventSeries != null)
+                            {
+                                <div class="avatar-sub">@a.Event.EventSeries.Name</div>
+                            }
+                        </td>
+                        <td>@a.Event.FormattedDate</td>
+                        <td>@(a.Role ?? "—")</td>
+                        <td><span class="badge @StatusBadge(a.Status)">@a.Status</span></td>
+                        <td style="max-width:200px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">
+                            @(a.Notes?.Length > 40 ? a.Notes[..40] + "…" : a.Notes ?? "—")
+                        </td>
+                        <td>
+                            <div class="td-actions">
+                                <button class="btn btn-ghost btn-sm" @onclick="() => OpenEdit(a)">
+                                    <i class="fa-solid fa-pen"></i>
+                                </button>
+                                <button class="btn btn-ghost btn-sm" @onclick="() => ConfirmDelete(a)">
+                                    <i class="fa-solid fa-trash" style="color:var(--clr-danger)"></i>
+                                </button>
+                            </div>
+                        </td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    }
+</div>
+
+<!-- Add/Edit Modal -->
+@if (showForm)
+{
+    <div class="modal-backdrop" @onclick="CloseForm">
+        <div class="modal" @onclick:stopPropagation>
+            <div class="modal-header">
+                <h2 class="modal-title">@(editing?.Id > 0 ? "Edit Assignment" : "New Assignment")</h2>
+                <button class="btn btn-ghost" @onclick="CloseForm"><i class="fa-solid fa-xmark"></i></button>
+            </div>
+            <EditForm Model="editing" OnValidSubmit="Save">
+                <DataAnnotationsValidator />
+                <div class="form-grid">
+                    <div class="form-group span-full">
+                        <label>Event</label>
+                        <InputSelect @bind-Value="editing!.EventId">
+                            <option value="0">— Select Event —</option>
+                            @foreach (var ev in allEvents)
+                            {
+                                <option value="@ev.Id">@ev.FormattedDate — @ev.Name</option>
+                            }
+                        </InputSelect>
+                    </div>
+                    <div class="form-group span-full">
+                        <label>Volunteer</label>
+                        <InputSelect @bind-Value="editing!.PersonId">
+                            <option value="0">— Select Volunteer —</option>
+                            @foreach (var v in allVolunteers)
+                            {
+                                <option value="@v.Id">@v.FullName (@v.Email)</option>
+                            }
+                        </InputSelect>
+                    </div>
+                    <div class="form-group">
+                        <label>Role</label>
+                        <InputText @bind-Value="editing!.Role" placeholder="e.g. Team Lead" />
+                    </div>
+                    <div class="form-group">
+                        <label>Status</label>
+                        <InputSelect @bind-Value="editing!.Status">
+                            @foreach (var s in Enum.GetValues<AssignmentStatus>())
+                            {
+                                <option value="@s">@s</option>
+                            }
+                        </InputSelect>
+                    </div>
+                    <div class="form-group span-full">
+                        <label>Notes</label>
+                        <InputTextArea @bind-Value="editing!.Notes" />
+                    </div>
+                </div>
+                @if (formError != null)
+                {
+                    <div class="alert alert-danger" style="margin-top:.75rem">@formError</div>
+                }
+                <div class="form-actions">
+                    <button type="submit" class="btn btn-primary"><i class="fa-solid fa-floppy-disk"></i> Save</button>
+                    <button type="button" class="btn btn-secondary" @onclick="CloseForm">Cancel</button>
+                </div>
+            </EditForm>
+        </div>
+    </div>
+}
+
+<!-- Delete Confirm -->
+@if (deleteTarget != null)
+{
+    <div class="modal-backdrop" @onclick="() => deleteTarget = null">
+        <div class="modal" style="max-width:420px" @onclick:stopPropagation>
+            <div class="modal-header"><h2 class="modal-title">Remove Assignment?</h2></div>
+            <p>Remove <strong>@deleteTarget.Person.FullName</strong> from <strong>@deleteTarget.Event.Name</strong>?</p>
+            <div class="form-actions" style="margin-top:1rem">
+                <button class="btn btn-danger" @onclick="DeleteConfirmed"><i class="fa-solid fa-trash"></i> Remove</button>
+                <button class="btn btn-secondary" @onclick="() => deleteTarget = null">Cancel</button>
+            </div>
+        </div>
+    </div>
+}
+
+@code {
+    [SupplyParameterFromQuery] public int? EventId { get; set; }
+
+    List<EventAssignment> allAssignments = new();
+    List<EventAssignment> filtered = new();
+    List<Event> allEvents = new();
+    List<Person> allVolunteers = new();
+    Event? filterEvent;
+    int? filterEventId;
+    AssignmentStatus? filterStatus;
+    string searchTerm = "";
+    bool showForm;
+    EventAssignment? editing;
+    EventAssignment? deleteTarget;
+    string? successMsg, formError;
+
+    protected override async Task OnInitializedAsync()
+    {
+        filterEventId = EventId;
+        await Load();
+    }
+
+    async Task Load()
+    {
+        await using var db = await DbFactory.CreateDbContextAsync();
+        allEvents = await db.Events
+            .Include(e => e.EventSeries)
+            .OrderByDescending(e => e.EventDate).ToListAsync();
+        allVolunteers = await db.Persons
+            .OrderBy(v => v.LastName).ThenBy(v => v.FirstName).ToListAsync();
+        allAssignments = await db.EventAssignments
+            .Include(a => a.Person)
+            .Include(a => a.Event).ThenInclude(e => e.EventSeries)
+            .OrderByDescending(a => a.Event.EventDate)
+            .ThenBy(a => a.Person.LastName)
+            .ToListAsync();
+        filterEvent = filterEventId.HasValue ? allEvents.FirstOrDefault(e => e.Id == filterEventId) : null;
+        DoFilter();
+    }
+
+    void DoFilter()
+    {
+        var term = searchTerm.Trim().ToLower();
+        filtered = allAssignments.Where(a =>
+        {
+            if (filterEventId.HasValue && a.EventId != filterEventId) return false;
+            if (filterStatus.HasValue && a.Status != filterStatus) return false;
+            if (!string.IsNullOrEmpty(term))
+                return a.Person.FullName.ToLower().Contains(term) ||
+                       a.Event.Name.ToLower().Contains(term) ||
+                       (a.Role?.ToLower().Contains(term) ?? false);
+            return true;
+        }).ToList();
+    }
+
+    void OnEventFilter(ChangeEventArgs e)
+    {
+        filterEventId = int.TryParse(e.Value?.ToString(), out var id) && id > 0 ? id : null;
+        filterEvent = filterEventId.HasValue ? allEvents.FirstOrDefault(ev => ev.Id == filterEventId) : null;
+        DoFilter();
+    }
+
+    void OnStatusFilter(ChangeEventArgs e)
+    {
+        filterStatus = Enum.TryParse<AssignmentStatus>(e.Value?.ToString(), out var s) ? s : null;
+        DoFilter();
+    }
+
+    void OpenAdd()
+    {
+        editing = new EventAssignment
+        {
+            EventId = filterEventId ?? 0,
+            Status = AssignmentStatus.Confirmed
+        };
+        formError = null; showForm = true;
+    }
+
+    void OpenEdit(EventAssignment a)
+    {
+        editing = new EventAssignment
+        {
+            Id = a.Id, EventId = a.EventId, PersonId = a.PersonId,
+            Role = a.Role, Notes = a.Notes, Status = a.Status
+        };
+        formError = null; showForm = true;
+    }
+
+    void CloseForm() { showForm = false; editing = null; }
+
+    async Task Save()
+    {
+        formError = null;
+        if (editing!.EventId == 0) { formError = "Please select an event."; return; }
+        if (editing.PersonId == 0) { formError = "Please select a volunteer."; return; }
+
+        await using var db = await DbFactory.CreateDbContextAsync();
+        try
+        {
+            if (editing.Id == 0)
+            {
+                editing.AssignedAt = DateTime.UtcNow;
+                db.EventAssignments.Add(editing);
+            }
+            else
+            {
+                var ex = await db.EventAssignments.FindAsync(editing.Id);
+                if (ex == null) return;
+                ex.EventId = editing.EventId; ex.PersonId = editing.PersonId;
+                ex.Role = editing.Role; ex.Notes = editing.Notes; ex.Status = editing.Status;
+            }
+            await db.SaveChangesAsync();
+        }
+        catch (Exception e) { formError = e.InnerException?.Message ?? e.Message; return; }
+        successMsg = "Assignment saved."; CloseForm(); await Load(); _ = ClearSuccess();
+    }
+
+    void ConfirmDelete(EventAssignment a) => deleteTarget = a;
+
+    async Task DeleteConfirmed()
+    {
+        if (deleteTarget == null) return;
+        await using var db = await DbFactory.CreateDbContextAsync();
+        var ex = await db.EventAssignments.FindAsync(deleteTarget.Id);
+        if (ex != null) { db.EventAssignments.Remove(ex); await db.SaveChangesAsync(); }
+        deleteTarget = null; successMsg = "Assignment removed."; await Load(); _ = ClearSuccess();
+    }
+
+    string StatusBadge(AssignmentStatus s) => s switch
+    {
+        AssignmentStatus.Confirmed => "badge-green",
+        AssignmentStatus.Pending   => "badge-amber",
+        AssignmentStatus.Declined  => "badge-red",
+        AssignmentStatus.NoShow    => "badge-gray",
+        _ => "badge-gray"
+    };
+
+    async Task ClearSuccess() { await Task.Delay(3500); successMsg = null; StateHasChanged(); }
+}

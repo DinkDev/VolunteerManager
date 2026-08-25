@@ -1,0 +1,266 @@
+@page "/volunteers"
+@using Microsoft.EntityFrameworkCore
+@inject IDbContextFactory<AppDbContext> DbFactory
+
+<PageTitle>Volunteers — VolunteerHub</PageTitle>
+
+<div class="page-header">
+    <div>
+        <h1 class="page-title">Volunteers</h1>
+        <p class="page-subtitle">Manage your volunteer roster.</p>
+    </div>
+    <button class="btn btn-primary" @onclick="OpenAdd">
+        <i class="fa-solid fa-plus"></i> Add Volunteer
+    </button>
+</div>
+
+<div class="toolbar">
+    <div class="search-wrap">
+        <i class="fa-solid fa-magnifying-glass"></i>
+        <input class="search-input" placeholder="Search by name, email, or notes…"
+               @bind="searchTerm" @oninput="DoSearch" />
+    </div>
+</div>
+
+@if (successMsg != null)
+{
+    <div class="alert alert-success"><i class="fa-solid fa-circle-check"></i> @successMsg</div>
+}
+
+<div class="table-card">
+    @if (!filtered.Any())
+    {
+        <div class="empty-state">
+            <i class="fa-solid fa-users"></i>
+            <p>No volunteers found.</p>
+        </div>
+    }
+    else
+    {
+        <table class="data-table">
+            <thead>
+                <tr>
+                    <th>Name</th>
+                    <th>Phone</th>
+                    <th>Events</th>
+                    <th>Notes</th>
+                    <th></th>
+                </tr>
+            </thead>
+            <tbody>
+                @foreach (var v in filtered)
+                {
+                    <tr>
+                        <td>
+                            <div class="avatar-cell">
+                                <div class="avatar">@v.FirstName[0]@v.LastName[0]</div>
+                                <div>
+                                    <div class="avatar-name">@v.FullName</div>
+                                    <div class="avatar-sub">@v.Email</div>
+                                </div>
+                            </div>
+                        </td>
+                        <td>@(v.CellPhone ?? "—")</td>
+                        <td><span class="badge badge-blue">@v.Assignments.Count</span></td>
+                        <td style="max-width:250px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">
+                            @(v.Notes?.Length > 60 ? v.Notes[..60] + "…" : v.Notes ?? "—")
+                        </td>
+                        <td>
+                            <div class="td-actions">
+                                <button class="btn btn-ghost btn-sm" title="Edit" @onclick="() => OpenEdit(v)">
+                                    <i class="fa-solid fa-pen"></i>
+                                </button>
+                                <button class="btn btn-ghost btn-sm" title="Delete" @onclick="() => ConfirmDelete(v)">
+                                    <i class="fa-solid fa-trash" style="color:var(--clr-danger)"></i>
+                                </button>
+                            </div>
+                        </td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    }
+</div>
+
+<!-- Add / Edit Modal -->
+@if (showForm)
+{
+    <div class="modal-backdrop" @onclick="CloseForm">
+        <div class="modal" @onclick:stopPropagation>
+            <div class="modal-header">
+                <h2 class="modal-title">@(editing?.Id > 0 ? "Edit Volunteer" : "New Volunteer")</h2>
+                <button class="btn btn-ghost" @onclick="CloseForm"><i class="fa-solid fa-xmark"></i></button>
+            </div>
+            <EditForm Model="editing" OnValidSubmit="SaveVolunteer">
+                <DataAnnotationsValidator />
+                <div class="form-grid">
+                    <div class="form-group">
+                        <label>First Name</label>
+                        <InputText @bind-Value="editing!.FirstName" />
+                        <ValidationMessage For="@(() => editing.FirstName)" class="validation-message" />
+                    </div>
+                    <div class="form-group">
+                        <label>Last Name</label>
+                        <InputText @bind-Value="editing!.LastName" />
+                        <ValidationMessage For="@(() => editing.LastName)" class="validation-message" />
+                    </div>
+                    <div class="form-group">
+                        <label>Email</label>
+                        <InputText @bind-Value="editing!.Email" type="email" />
+                        <ValidationMessage For="@(() => editing.Email)" class="validation-message" />
+                    </div>
+                    <div class="form-group">
+                        <label>Cell Phone</label>
+                        <InputText @bind-Value="editing!.CellPhone" />
+                    </div>
+                    <div class="form-group span-full">
+                        <label>Notes</label>
+                        <InputTextArea @bind-Value="editing!.Notes" />
+                    </div>
+                </div>
+                @if (formError != null)
+                {
+                    <div class="alert alert-danger" style="margin-top:.75rem">@formError</div>
+                }
+                <div class="form-actions">
+                    <button type="submit" class="btn btn-primary">
+                        <i class="fa-solid fa-floppy-disk"></i> Save
+                    </button>
+                    <button type="button" class="btn btn-secondary" @onclick="CloseForm">Cancel</button>
+                </div>
+            </EditForm>
+        </div>
+    </div>
+}
+
+<!-- Delete Confirm Modal -->
+@if (deleteTarget != null)
+{
+    <div class="modal-backdrop" @onclick="() => deleteTarget = null">
+        <div class="modal" style="max-width:420px" @onclick:stopPropagation>
+            <div class="modal-header">
+                <h2 class="modal-title">Delete Volunteer?</h2>
+            </div>
+            <p>Are you sure you want to delete <strong>@deleteTarget.FullName</strong>? This will also remove all their assignments.</p>
+            <div class="form-actions" style="margin-top:1rem">
+                <button class="btn btn-danger" @onclick="DeleteConfirmed">
+                    <i class="fa-solid fa-trash"></i> Delete
+                </button>
+                <button class="btn btn-secondary" @onclick="() => deleteTarget = null">Cancel</button>
+            </div>
+        </div>
+    </div>
+}
+
+@code {
+    List<Person> allVolunteers = new();
+    List<Person> filtered = new();
+    string searchTerm = "";
+    bool showForm;
+    Person? editing;
+    Person? deleteTarget;
+    string? successMsg;
+    string? formError;
+
+    protected override async Task OnInitializedAsync() => await Load();
+
+    async Task Load()
+    {
+        await using var db = await DbFactory.CreateDbContextAsync();
+        allVolunteers = await db.Persons
+            .Include(v => v.Assignments)
+            .OrderBy(v => v.LastName).ThenBy(v => v.FirstName)
+            .ToListAsync();
+        DoSearch();
+    }
+
+    void DoSearch()
+    {
+        var term = searchTerm.Trim().ToLower();
+        filtered = string.IsNullOrEmpty(term)
+            ? allVolunteers
+            : allVolunteers.Where(v =>
+                v.FullName.ToLower().Contains(term) ||
+                (v.Email?.ToLower().Contains(term) ?? false) ||
+                (v.Notes?.ToLower().Contains(term) ?? false) ||
+                (v.CellPhone?.Contains(term) ?? false)
+            ).ToList();
+    }
+
+    void OpenAdd()
+    {
+        editing = new Person();
+        formError = null;
+        showForm = true;
+    }
+
+    void OpenEdit(Person v)
+    {
+        editing = new Person
+        {
+            Id = v.Id, FirstName = v.FirstName, LastName = v.LastName,
+            Email = v.Email, CellPhone = v.CellPhone, Notes = v.Notes
+        };
+        formError = null;
+        showForm = true;
+    }
+
+    void CloseForm() { showForm = false; editing = null; }
+
+    async Task SaveVolunteer()
+    {
+        formError = null;
+        await using var db = await DbFactory.CreateDbContextAsync();
+        try
+        {
+            if (editing!.Id == 0)
+            {
+                editing.CreatedAt = DateTime.UtcNow;
+                editing.UpdatedAt = DateTime.UtcNow;
+                db.Persons.Add(editing);
+            }
+            else
+            {
+                var existing = await db.Persons.FindAsync(editing.Id);
+                if (existing == null) return;
+                existing.FirstName = editing.FirstName;
+                existing.LastName  = editing.LastName;
+                existing.Email     = editing.Email;
+                existing.CellPhone = editing.CellPhone;
+                existing.Notes     = editing.Notes;
+                existing.UpdatedAt = DateTime.UtcNow;
+            }
+            await db.SaveChangesAsync();
+        }
+        catch (Exception ex)
+        {
+            formError = ex.InnerException?.Message ?? ex.Message;
+            return;
+        }
+        successMsg = $"Volunteer saved successfully.";
+        CloseForm();
+        await Load();
+        _ = ClearSuccess();
+    }
+
+    void ConfirmDelete(Person v) => deleteTarget = v;
+
+    async Task DeleteConfirmed()
+    {
+        if (deleteTarget == null) return;
+        await using var db = await DbFactory.CreateDbContextAsync();
+        var existing = await db.Persons.FindAsync(deleteTarget.Id);
+        if (existing != null) { db.Persons.Remove(existing); await db.SaveChangesAsync(); }
+        deleteTarget = null;
+        successMsg = "Volunteer deleted.";
+        await Load();
+        _ = ClearSuccess();
+    }
+
+    async Task ClearSuccess()
+    {
+        await Task.Delay(3500);
+        successMsg = null;
+        StateHasChanged();
+    }
+}
